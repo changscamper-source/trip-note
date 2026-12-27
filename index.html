@@ -1,0 +1,1428 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>우리 여행 노트</title>
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--text:#1d2925;--sub:#66736e;--line:#dde4e1;--main:#14775d;--soft:#e2f2ec;--bad:#c23b32}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;line-height:1.5}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+#app{max-width:640px;margin:auto;padding:20px 16px 60px}
+h1{font-size:23px;margin:0}
+h2{font-size:17px;margin:24px 0 10px}
+.sub{color:var(--sub);font-size:14px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.card{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
+.btn{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 14px}
+.primary{background:var(--main);border-color:var(--main);color:#fff}
+.danger,.err{color:var(--bad)}
+.wide{width:100%}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.plain{background:none;border:0;padding:0;text-align:left}
+.small{padding:4px 9px;font-size:13px}
+.tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin:18px 0;background:#e6ebe9;border-radius:12px;padding:4px}
+.tabs button{border:0;background:none;border-radius:9px;padding:9px 0}
+.tabs .on{background:#fff;font-weight:700;color:var(--main)}
+.bar{height:9px;background:var(--line);border-radius:9px;overflow:hidden;margin:10px 0 6px}
+.bar i{display:block;height:100%;background:var(--main)}
+.bar .over{background:var(--bad)}
+.big{font-size:24px;font-weight:700}
+.empty{text-align:center;color:var(--sub);padding:24px 12px;border:1px dashed #bcc8c3;border-radius:14px}
+dialog{border:0;border-radius:18px;padding:20px;width:min(480px,calc(100vw - 24px));max-height:90vh;overflow:auto;color:var(--text)}
+dialog::backdrop{background:#0007}
+dialog h2{margin-top:0}
+.field{display:block;margin-bottom:13px}
+.field>span{display:block;font-size:14px;color:var(--sub);margin-bottom:4px}
+.field input,.field select,.field textarea{width:100%;border:1px solid #bcc8c3;border-radius:10px;padding:10px;background:#fff;font-size:16px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.two>*{min-width:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:13px}
+.chips label{border:1px solid var(--line);border-radius:20px;padding:6px 12px}
+#toast{position:fixed;inset:auto auto 24px 50%;margin:0;border:0;transform:translateX(-50%);background:#1d2925;color:#fff;padding:10px 16px;border-radius:10px;width:max-content;max-width:90vw}
+[hidden],[data-act="share"]{display:none!important}
+.pros{margin:4px 0 10px;padding-left:16px;font-size:13px}
+.badge{background:var(--soft);color:var(--main);border-radius:20px;padding:2px 8px;font-size:12px;font-weight:700}
+.pick{max-height:260px;overflow:auto;margin:10px 0}
+.pick label{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:6px}
+.versus{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}
+.versus th,.versus td{border-bottom:1px solid var(--line);padding:8px 4px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.versus input{width:100%;border:1px solid #bcc8c3;border-radius:8px;padding:6px;font-size:16px}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<dialog id="dlg"></dialog>
+<dialog id="finder"></dialog>
+<input id="file" type="file" accept=".json,application/json" hidden>
+<div id="toast" role="status" popover="manual" hidden></div>
+
+<script>
+'use strict';
+
+/* ---------- 항공편·배편 운항정보 조회 설정: Supabase 프로젝트의 주소와 공개 키(publishable 또는 anon) ---------- */
+/* service_role 또는 secret 키는 절대 넣지 마세요. 여행 내용은 이 기기에만 저장되며, 비워 두면 운항정보 조회만 꺼집니다. */
+const SUPABASE_URL = 'https://tsazdtdjodfcmyppujeq.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_kmMWGukMo9WupWoObWJMFA_sxO8cge0'; // sb_publishable_ 또는 eyJ 로 시작하는 공개 키. 비밀번호를 넣으면 안 됩니다.
+const cloudReady = Boolean(SUPABASE_URL) && /^(sb_publishable_|eyJ)/.test(SUPABASE_KEY);
+
+/* ---------- 기기 저장소 ---------- */
+const KEY = 'trip-note-v1';
+const store = {
+  load() {
+    try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; }
+  },
+  save(data) {
+    try { localStorage.setItem(KEY, JSON.stringify(data)); return true; } catch { return false; }
+  }
+};
+
+/* ---------- 공통 ---------- */
+const CURRENCIES = ['KRW', 'JPY', 'USD', 'EUR', 'CNY', 'TWD', 'THB', 'VND'];
+const CATEGORIES = ['식비', '숙박', '교통', '관광', '쇼핑', '기타'];
+const AGE_TYPES = [['adult', '성인'], ['child', '소아'], ['infant', '유아']];
+const QUOTE_TYPES = {
+  flight: {
+    kind: 'move', label: '항공편',
+    pros: ['이동 시간이 짧음', '편수와 시간대 선택지가 많은 편'],
+    cons: ['수하물 제한과 추가 요금', '공항 이동·수속 시간 필요']
+  },
+  ferry: {
+    kind: 'move', label: '배편',
+    pros: ['수하물 허용량이 넉넉한 편', '차량 선적이 가능한 노선이 있음', '야간편은 1박 숙박비 절약'],
+    cons: ['이동 시간이 길고 뱃멀미 우려', '편수가 적고 날씨 영향이 큼']
+  },
+  hotel: {
+    kind: 'stay', label: '호텔',
+    pros: ['프런트·청소·짐 보관 이용이 편함', '조식 등 부대시설'],
+    cons: ['인원이 많으면 객실 추가', '취사·세탁이 어려운 편']
+  },
+  airbnb: {
+    kind: 'stay', label: '에어비앤비',
+    pros: ['여럿이 한 공간에서 숙박', '주방·세탁기가 있는 숙소가 많음'],
+    cons: ['청소비·서비스 수수료 확인 필요', '체크인·품질·취소 조건이 숙소마다 다름']
+  }
+};
+const toAmount = value => Math.max(0, Number(value) || 0);
+const $ = selector => document.querySelector(selector);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const won = n => Math.round(n).toLocaleString('ko-KR') + '원';
+const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z'));
+
+function today() {
+  const d = new Date();
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+}
+
+function dateLabel(s) {
+  const d = new Date(s + 'T00:00:00Z');
+  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 (${'일월화수목금토'[d.getUTCDay()]})`;
+}
+
+function dateRange(start, end) {
+  const result = [];
+  const last = Date.parse(end + 'T00:00:00Z');
+  for (let t = Date.parse(start + 'T00:00:00Z'); t <= last && result.length < 90; t += 86400000) {
+    result.push(new Date(t).toISOString().slice(0, 10));
+  }
+  return result;
+}
+
+let toastTimer;
+function toast(message) {
+  const box = $('#toast');
+  box.textContent = message;
+  box.hidden = false;
+  /* 열려 있는 대화상자 위에도 보이도록 최상위 레이어에 다시 올림 */
+  if (box.showPopover) {
+    if (box.matches(':popover-open')) box.hidePopover();
+    box.showPopover();
+  }
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, 2600);
+}
+
+/* 불러온 데이터의 형식을 확인하고 정리 */
+function cleanTrip(raw) {
+  if (!raw || !raw.id || !raw.name || !isDate(raw.start) || !isDate(raw.end) || !Array.isArray(raw.members)) {
+    throw new Error('여행 데이터 형식이 올바르지 않습니다.');
+  }
+  const members = raw.members.map(m => ({
+    id: String(m.id), name: String(m.name),
+    type: AGE_TYPES.some(([key]) => key === m.type) ? m.type : 'adult'
+  }));
+  const ids = new Set(members.map(m => m.id));
+  const pick = list => [...new Set((Array.isArray(list) ? list : []).map(String))].filter(id => ids.has(id));
+  const items = (raw.items || []).map(i => {
+    if (!isDate(i.date)) throw new Error('일정 날짜가 올바르지 않습니다.');
+    return {
+      id: String(i.id), date: i.date, time: String(i.time || ''), place: String(i.place || ''),
+      memo: String(i.memo || ''), memberIds: pick(i.memberIds)
+    };
+  });
+  const expenses = (raw.expenses || []).map(e => {
+    const x = {
+      id: String(e.id), date: e.date, title: String(e.title || ''), amount: Number(e.amount),
+      currency: String(e.currency), rate: Number(e.rate), category: String(e.category),
+      payerId: String(e.payerId), shareIds: pick(e.shareIds)
+    };
+    if (!isDate(x.date) || !(x.amount > 0) || !(x.rate > 0) || !ids.has(x.payerId) || !x.shareIds.length) {
+      throw new Error('지출 데이터가 올바르지 않습니다.');
+    }
+    return x;
+  });
+  const quotes = (Array.isArray(raw.quotes) ? raw.quotes : [])
+    .filter(q => q && Object.keys(QUOTE_TYPES).includes(q.type))
+    .map(q => ({
+      id: String(q.id), type: q.type, name: String(q.name || ''),
+      fares: Object.fromEntries(AGE_TYPES.map(([key]) =>
+        [key, q.fares?.[key] == null ? null : toAmount(q.fares[key])])),
+      nightly: toAmount(q.nightly), rooms: toAmount(q.rooms) || 1, nights: toAmount(q.nights) || 1,
+      extra: toAmount(q.extra), memo: String(q.memo || ''), picked: Boolean(q.picked)
+    }));
+  return {
+    id: String(raw.id), name: String(raw.name), dest: String(raw.dest || ''),
+    start: raw.start, end: raw.end, budget: Math.max(0, Number(raw.budget) || 0),
+    members, items, expenses, quotes
+  };
+}
+
+let trips = [];
+let cloudLinks = {}; // 여행 id → { key: 공유 키, rev: 서버 버전, base: 마지막으로 맞춘 내용 }
+try {
+  const saved = store.load();
+  trips = (saved?.trips || []).map(cleanTrip);
+  cloudLinks = saved?.links || {};
+} catch {
+  toast('저장된 데이터를 읽지 못했습니다.');
+}
+let currentId = null;
+let tab = 'plan';
+let compareOn = false;
+const trip = () => trips.find(t => t.id === currentId);
+const memberName = (t, id) => t.members.find(m => m.id === id)?.name || '알 수 없음';
+
+function saveLocal() {
+  for (const id of Object.keys(cloudLinks)) {
+    if (!trips.some(t => t.id === id)) delete cloudLinks[id];
+  }
+  if (!store.save({ version: 1, trips, links: cloudLinks })) {
+    toast('저장하지 못했습니다. 창을 닫기 전에 백업해 주세요.');
+  }
+}
+
+function commit() {
+  saveLocal();
+  refreshView();
+  cloudQueue();
+}
+
+/* ---------- 정산 ---------- */
+const toKrw = e => Math.round(e.amount * e.rate);
+
+function getBalances(t) {
+  const rows = new Map(t.members.map(m => [m.id, { id: m.id, paid: 0, owed: 0 }]));
+  for (const e of t.expenses) {
+    const total = toKrw(e);
+    const base = Math.floor(total / e.shareIds.length);
+    const rest = total % e.shareIds.length;
+    rows.get(e.payerId).paid += total;
+    // 나누어떨어지지 않는 금액은 앞사람부터 1원씩 배분
+    e.shareIds.forEach((id, i) => { rows.get(id).owed += base + (i < rest ? 1 : 0); });
+  }
+  return [...rows.values()].map(r => ({ ...r, balance: r.paid - r.owed }));
+}
+
+function matchTransfers(people) {
+  const debtors = people.filter(p => p.balance < 0).map(p => ({ id: p.id, left: -p.balance }));
+  const creditors = people.filter(p => p.balance > 0).map(p => ({ id: p.id, left: p.balance }));
+  const result = [];
+  let i = 0, j = 0;
+  while (i < debtors.length && j < creditors.length) {
+    const amount = Math.min(debtors[i].left, creditors[j].left);
+    result.push({ from: debtors[i].id, to: creditors[j].id, amount });
+    debtors[i].left -= amount;
+    creditors[j].left -= amount;
+    if (!debtors[i].left) i++;
+    if (!creditors[j].left) j++;
+  }
+  return result;
+}
+
+function getTransfers(balances) {
+  const people = balances.filter(p => p.balance !== 0);
+  const n = people.length;
+  if (!n) return [];
+  if (n > 15) return matchTransfers(people);
+
+  // 합계가 0인 그룹을 최대한 많이 만들면 송금 횟수가 최소가 됨
+  const size = 1 << n;
+  const sum = new Array(size).fill(0);
+  const best = new Array(size).fill(0);
+  for (let mask = 1; mask < size; mask++) {
+    const low = Math.log2(mask & -mask);
+    sum[mask] = sum[mask & (mask - 1)] + people[low].balance;
+    let value = 0;
+    for (let i = 0; i < n; i++) {
+      if (mask & (1 << i)) value = Math.max(value, best[mask ^ (1 << i)]);
+    }
+    best[mask] = value + (sum[mask] === 0 ? 1 : 0);
+  }
+
+  const groups = [];
+  let mask = size - 1;
+  let group = [];
+  while (mask) {
+    const target = best[mask] - (sum[mask] === 0 ? 1 : 0);
+    for (let i = 0; i < n; i++) {
+      if ((mask & (1 << i)) && best[mask ^ (1 << i)] === target) {
+        group.push(people[i]);
+        mask ^= 1 << i;
+        break;
+      }
+    }
+    if (sum[mask] === 0) {
+      groups.push(group);
+      group = [];
+    }
+  }
+  return groups.flatMap(matchTransfers);
+}
+
+/* ---------- 화면 ---------- */
+function render() {
+  const t = trip();
+  $('#app').innerHTML = t ? tripView(t) : homeView();
+}
+
+function homeView() {
+  const list = [...trips].sort((a, b) => b.start.localeCompare(a.start)).map(t => `
+    <button class="card" data-act="open" data-id="${esc(t.id)}">
+      <strong>${esc(t.name)}</strong>
+      <div class="sub">${esc(t.dest || '목적지 미정')} · ${esc(t.start)} ~ ${esc(t.end)}</div>
+      <div class="sub">${t.members.length}명 · 지출 ${won(t.expenses.reduce((s, e) => s + toKrw(e), 0))}</div>
+    </button>`).join('');
+  return `
+    <h1>우리 여행 노트</h1>
+    <p class="sub">일정과 경비를 기록하고 한 번에 정산하세요.</p>
+    <div class="actions">
+      <button class="btn primary" data-act="new-trip">새 여행</button>
+      <button class="btn" data-act="import">여행 파일 불러오기</button>
+    </div>
+    ${list || '<div class="empty">아직 등록한 여행이 없습니다.</div>'}`;
+}
+
+function tripView(t) {
+  const tabs = [['plan', '일정'], ['cost', '경비'], ['settle', '정산'], ['people', '인원']];
+  const views = { plan: planView, cost: costView, settle: settleView, people: peopleView };
+  return `
+    <button class="plain sub" data-act="home">← 여행 목록</button>
+    <div class="row" style="margin-top:10px">
+      <div class="grow"><h1>${esc(t.name)}</h1>
+        <div class="sub">${esc(t.dest || '목적지 미정')} · ${esc(t.start)} ~ ${esc(t.end)}</div></div>
+      <button class="btn small" data-act="edit-trip">수정</button>
+    </div>
+    <nav class="tabs">${tabs.map(([id, label]) =>
+      `<button class="${tab === id ? 'on' : ''}" data-act="tab" data-id="${id}">${label}</button>`).join('')}</nav>
+    ${views[tab](t)}
+    <div class="actions" style="margin-top:28px">
+      <button class="btn" data-act="export">여행 파일 내보내기</button>
+    </div>`;
+}
+
+function planView(t) {
+  const dates = [...new Set([...dateRange(t.start, t.end), ...t.items.map(i => i.date)])].sort();
+  return dates.map(date => {
+    const items = t.items.filter(i => i.date === date);
+    return `
+      <div class="row"><h2>${dateLabel(date)}</h2><div>
+        ${items.length > 1 ? `<button class="btn small" data-act="sort-items" data-id="${date}">시간순</button>` : ''}
+        <button class="btn small" data-act="new-item" data-id="${date}">+ 일정</button></div></div>
+      ${items.map((i, n) => `
+        <div class="card row">
+          <button class="plain grow" data-act="edit-item" data-id="${esc(i.id)}">
+            <strong>${i.time ? esc(i.time) + ' ' : ''}${esc(i.place)}</strong>
+            ${i.memo ? `<div class="sub">${esc(i.memo)}</div>` : ''}
+            <div class="sub">${esc(i.memberIds.length === t.members.length ? '전원 참여'
+              : i.memberIds.map(id => memberName(t, id)).join(', ') || '참여자 미정')}</div>
+          </button>
+          <button class="btn small" aria-label="위로" data-act="up" data-id="${esc(i.id)}" ${n === 0 ? 'disabled' : ''}>↑</button>
+          <button class="btn small" aria-label="아래로" data-act="down" data-id="${esc(i.id)}" ${n === items.length - 1 ? 'disabled' : ''}>↓</button>
+        </div>`).join('') || '<p class="sub">일정이 없습니다.</p>'}`;
+  }).join('');
+}
+
+function costView(t) {
+  const total = t.expenses.reduce((s, e) => s + toKrw(e), 0);
+  const percent = t.budget ? total / t.budget * 100 : 0;
+  const left = t.budget - total;
+  const sums = CATEGORIES.map(c => [c, t.expenses.filter(e => e.category === c).reduce((s, e) => s + toKrw(e), 0)])
+    .filter(x => x[1]).sort((a, b) => b[1] - a[1]);
+  const list = [...t.expenses].sort((a, b) => b.date.localeCompare(a.date));
+  return `
+    <div class="card">
+      <div class="sub">총 지출</div><div class="big">${won(total)}</div>
+      ${t.budget ? `<div class="bar"><i class="${left < 0 ? 'over' : ''}" style="width:${Math.min(100, percent)}%"></i></div>
+        <div class="sub">예산 ${won(t.budget)} 중 ${percent.toFixed(0)}% 사용 · ${left < 0 ? won(-left) + ' 초과' : won(left) + ' 남음'}</div>`
+        : '<div class="sub">설정한 예산이 없습니다.</div>'}
+    </div>
+    <button class="btn primary wide" data-act="new-expense">+ 지출 추가</button>
+    ${sums.length ? `<h2>분류별 합계</h2><div class="card">${sums.map(([c, n]) =>
+      `<div class="row"><span>${c}</span><strong>${won(n)}</strong></div>`).join('')}</div>` : ''}
+    <h2>지출 내역</h2>
+    ${list.map(e => `
+      <button class="card" data-act="edit-expense" data-id="${esc(e.id)}">
+        <div class="row"><strong class="grow">${esc(e.title)}</strong><strong>${won(toKrw(e))}</strong></div>
+        <div class="sub">${dateLabel(e.date)} · ${esc(e.category)}${e.currency === 'KRW' ? ''
+          : ` · ${esc(e.currency)} ${e.amount.toLocaleString('ko-KR')}`}</div>
+        <div class="sub">${esc(memberName(t, e.payerId))} 결제 · ${e.shareIds.length}명 분담</div>
+      </button>`).join('') || '<div class="empty">첫 지출을 추가해 보세요.</div>'}`;
+}
+
+function settleView(t) {
+  const balances = getBalances(t);
+  const transfers = getTransfers(balances);
+  return `
+    <h2>보낼 금액</h2>
+    ${transfers.map(x => `<div class="card row">
+      <span class="grow">${esc(memberName(t, x.from))} → ${esc(memberName(t, x.to))}</span>
+      <strong>${won(x.amount)}</strong></div>`).join('') || '<div class="empty">정산할 금액이 없습니다.</div>'}
+    ${transfers.length ? '<button class="btn primary wide" data-act="copy">정산 결과 복사</button>' : ''}
+    <h2>개인별 내역</h2>
+    ${balances.map(b => `<div class="card">
+      <div class="row"><strong class="grow">${esc(memberName(t, b.id))}</strong>
+        <strong class="${b.balance < 0 ? 'danger' : ''}">${b.balance > 0 ? '받을 돈 ' + won(b.balance)
+          : b.balance < 0 ? '보낼 돈 ' + won(-b.balance) : '정산 없음'}</strong></div>
+      <div class="sub">결제 ${won(b.paid)} · 부담 ${won(b.owed)}</div></div>`).join('')}`;
+}
+
+function peopleView(t) {
+  return `
+    <button class="btn primary wide" data-act="new-member">+ 참여자 추가</button>
+    <h2>참여자 ${t.members.length}명</h2>
+    ${t.members.map(m => `<button class="card" data-act="edit-member" data-id="${esc(m.id)}">${esc(m.name)}</button>`).join('')}`;
+}
+
+/* ---------- 입력창 ---------- */
+let dialogConfig = null;
+
+function openDialog(config) {
+  dialogConfig = config;
+  $('#dlg').innerHTML = `
+    <form><h2>${esc(config.title)}</h2>${config.body}
+      <p class="err" role="alert"></p>
+      <div class="row">
+        <div>${config.remove ? '<button type="button" class="btn danger" data-dlg="remove">삭제</button>' : ''}</div>
+        <div><button type="button" class="btn" data-dlg="close">취소</button>
+          <button type="button" class="btn primary" data-dlg="save">${esc(config.saveLabel || '저장')}</button></div>
+      </div></form>`;
+  if (!$('#dlg').open) $('#dlg').showModal();
+  config.ready?.();
+}
+
+function saveDialog() {
+  const form = $('#dlg form');
+  if (!form.reportValidity()) return;
+  const error = dialogConfig.save(new FormData(form));
+  if (error) {
+    form.querySelector('.err').textContent = error;
+    return;
+  }
+  $('#dlg').close();
+  commit();
+}
+
+function confirmDialog(message, action, label = '삭제') {
+  openDialog({ title: '확인', body: `<p>${esc(message)}</p>`, saveLabel: label, save: () => { action(); } });
+}
+
+const field = (label, input) => `<label class="field"><span>${label}</span>${input}</label>`;
+const options = (list, selected) => list.map(([value, label]) =>
+  `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(label)}</option>`).join('');
+const checks = (t, name, selected) => `<div class="chips">${t.members.map(m =>
+  `<label><input type="checkbox" name="${name}" value="${esc(m.id)}" ${selected.includes(m.id) ? 'checked' : ''}> ${esc(m.name)}</label>`).join('')}</div>`;
+const text = (fd, name) => String(fd.get(name) || '').trim();
+
+function tripForm(t) {
+  openDialog({
+    title: t ? '여행 수정' : '새 여행',
+    body: field('여행 이름', `<input name="name" required maxlength="50" value="${esc(t?.name)}">`)
+      + field('목적지', `<input name="dest" maxlength="50" value="${esc(t?.dest)}">`)
+      + `<div class="two">${field('시작일', `<input type="date" name="start" required value="${t?.start || today()}">`)}
+        ${field('종료일', `<input type="date" name="end" required value="${t?.end || today()}">`)}</div>`
+      + field('총예산 (원)', `<input type="number" name="budget" min="0" step="1" inputmode="numeric" value="${t?.budget || ''}">`)
+      + (t ? '' : field('참여자 (쉼표로 구분)', '<input name="members" required placeholder="민수, 지영, 현우">')),
+    save(fd) {
+      const data = {
+        name: text(fd, 'name'), dest: text(fd, 'dest'), start: text(fd, 'start'),
+        end: text(fd, 'end'), budget: Number(fd.get('budget')) || 0
+      };
+      if (!data.name) return '여행 이름을 입력해 주세요.';
+      if (data.end < data.start) return '종료일은 시작일보다 빠를 수 없습니다.';
+      if ((Date.parse(data.end) - Date.parse(data.start)) / 86400000 >= 90) return '여행 기간은 최대 90일입니다.';
+      if (t) { Object.assign(t, data); return; }
+      const names = [...new Set(text(fd, 'members').split(',').map(s => s.trim()).filter(Boolean))];
+      if (!names.length) return '참여자를 한 명 이상 입력해 주세요.';
+      const created = { id: uid(), ...data, members: names.map(name => ({ id: uid(), name })), items: [], expenses: [] };
+      trips.push(created);
+      currentId = created.id;
+      tab = 'plan';
+    },
+    remove: t && (() => confirmDialog(`'${t.name}' 여행과 모든 기록을 삭제할까요?`, () => {
+      trips = trips.filter(x => x.id !== t.id);
+      currentId = null;
+    }))
+  });
+}
+
+function itemForm(t, item, date) {
+  openDialog({
+    title: item ? '일정 수정' : '일정 추가',
+    body: `<div class="two">${field('날짜', `<input type="date" name="date" required value="${item?.date || date}">`)}
+        ${field('시간', `<input type="time" name="time" value="${esc(item?.time)}">`)}</div>`
+      + field('장소 또는 할 일', `<input name="place" required maxlength="80" value="${esc(item?.place)}">`)
+      + field('메모', `<textarea name="memo" rows="3" maxlength="500">${esc(item?.memo)}</textarea>`)
+      + '<div class="sub">참여자</div>' + checks(t, 'memberIds', item ? item.memberIds : t.members.map(m => m.id)),
+    save(fd) {
+      const data = {
+        date: text(fd, 'date'), time: text(fd, 'time'), place: text(fd, 'place'),
+        memo: text(fd, 'memo'), memberIds: fd.getAll('memberIds')
+      };
+      if (!data.place) return '장소 또는 할 일을 입력해 주세요.';
+      if (item) Object.assign(item, data);
+      else t.items.push({ id: uid(), ...data });
+    },
+    remove: item && (() => confirmDialog('이 일정을 삭제할까요?', () => {
+      t.items = t.items.filter(i => i.id !== item.id);
+    }))
+  });
+}
+
+function expenseForm(t, e) {
+  const now = today();
+  const date = e?.date || (now >= t.start && now <= t.end ? now : t.start);
+  openDialog({
+    title: e ? '지출 수정' : '지출 추가',
+    body: field('내용', `<input name="title" required maxlength="80" value="${esc(e?.title)}">`)
+      + `<div class="two">${field('금액', `<input type="number" name="amount" required min="0.01" step="0.01" inputmode="decimal" value="${e?.amount || ''}">`)}
+        ${field('통화', `<select name="currency">${options(CURRENCIES.map(c => [c, c]), e?.currency || 'KRW')}</select>`)}</div>
+        <div id="rateBox">${field('환율 (외화 1단위당 원)', `<input type="number" name="rate" min="0.000001" step="any" inputmode="decimal" value="${e?.rate || 1}">`)}</div>
+        <p class="sub" id="krwPreview"></p>
+        <div class="two">${field('날짜', `<input type="date" name="date" required value="${date}">`)}
+        ${field('분류', `<select name="category">${options(CATEGORIES.map(c => [c, c]), e?.category || '식비')}</select>`)}</div>`
+      + field('결제자', `<select name="payerId">${options(t.members.map(m => [m.id, m.name]), e?.payerId)}</select>`)
+      + '<div class="sub">분담자 (유아는 기본 제외)</div>'
+      + checks(t, 'shareIds', e ? e.shareIds : t.members.filter(m => m.type !== 'infant').map(m => m.id)),
+    ready() {
+      const form = $('#dlg form');
+      const { currency, rate, amount } = form.elements;
+      const update = () => {
+        const foreign = currency.value !== 'KRW';
+        $('#rateBox').hidden = !foreign;
+        rate.disabled = !foreign;
+        rate.required = foreign;
+        $('#krwPreview').textContent = foreign && amount.value && rate.value
+          ? '원화 환산: ' + won(Number(amount.value) * Number(rate.value)) : '';
+      };
+      currency.addEventListener('change', () => {
+        const recent = [...t.expenses].reverse().find(x => x.currency === currency.value);
+        rate.value = currency.value === 'KRW' ? 1 : recent?.rate || '';
+        update();
+      });
+      amount.addEventListener('input', update);
+      rate.addEventListener('input', update);
+      update();
+    },
+    save(fd) {
+      const currency = text(fd, 'currency');
+      const data = {
+        title: text(fd, 'title'), amount: Number(fd.get('amount')), currency,
+        rate: currency === 'KRW' ? 1 : Number(fd.get('rate')), date: text(fd, 'date'),
+        category: text(fd, 'category'), payerId: text(fd, 'payerId'), shareIds: fd.getAll('shareIds')
+      };
+      if (!data.title) return '지출 내용을 입력해 주세요.';
+      if (!(data.rate > 0)) return '환율을 입력해 주세요.';
+      if (toKrw(data) < 1) return '원화 기준 1원 이상이어야 합니다.';
+      if (!data.shareIds.length) return '분담자를 한 명 이상 선택해 주세요.';
+      if (e) Object.assign(e, data);
+      else t.expenses.push({ id: uid(), ...data });
+    },
+    remove: e && (() => confirmDialog('이 지출을 삭제할까요?', () => {
+      t.expenses = t.expenses.filter(x => x.id !== e.id);
+    }))
+  });
+}
+
+function memberForm(t, m) {
+  openDialog({
+    title: m ? '참여자 수정' : '참여자 추가',
+    body: field('이름', `<input name="name" required maxlength="30" value="${esc(m?.name)}">`)
+      + field('구분', `<select name="type">${options(AGE_TYPES, m?.type || 'adult')}</select>`)
+      + '<p class="sub">소아·유아 나이 기준은 항공사와 선사마다 다르니 예약 전에 확인하세요.</p>',
+    save(fd) {
+      const name = text(fd, 'name');
+      const type = text(fd, 'type');
+      if (!name) return '이름을 입력해 주세요.';
+      if (t.members.some(x => x !== m && x.name === name)) return '같은 이름의 참여자가 있습니다.';
+      if (m) Object.assign(m, { name, type });
+      else t.members.push({ id: uid(), name, type });
+    },
+    remove: m && (() => {
+      const used = t.expenses.some(e => e.payerId === m.id || e.shareIds.includes(m.id));
+      if (used || t.members.length === 1) {
+        $('#dlg .err').textContent = used ? '지출에 포함된 참여자는 삭제할 수 없습니다.' : '참여자는 한 명 이상 필요합니다.';
+        return;
+      }
+      confirmDialog(`${m.name} 님을 삭제할까요?`, () => {
+        t.members = t.members.filter(x => x.id !== m.id);
+        t.items.forEach(i => { i.memberIds = i.memberIds.filter(id => id !== m.id); });
+      });
+    })
+  });
+}
+
+function newTripForm() {
+  const now = today();
+  openDialog({
+    title: '새 여행',
+    body: field('여행 이름', '<input name="name" required maxlength="60">')
+      + field('목적지', '<input name="dest" maxlength="60">')
+      + `<div class="two">${field('시작일', `<input type="date" name="start" required value="${now}">`)}
+        ${field('종료일', `<input type="date" name="end" required value="${now}">`)}</div>`
+      + field('총예산 (원)', '<input type="number" name="budget" min="0" step="1" inputmode="numeric">')
+      + '<p class="sub">인원은 숫자(예: 2) 또는 이름(예: 민수, 지영)으로 입력하세요.</p>'
+      + AGE_TYPES.map(([key, label]) => field(label, `<input name="${key}" maxlength="300">`)).join(''),
+    save(fd) {
+      const name = text(fd, 'name'), start = text(fd, 'start'), end = text(fd, 'end');
+      if (!name) return '여행 이름을 입력해 주세요.';
+      if (!isDate(start) || !isDate(end)) return '여행 기간을 입력해 주세요.';
+      if (end < start) return '종료일은 시작일보다 빠를 수 없습니다.';
+      if (Date.parse(end) - Date.parse(start) >= 90 * 86400000) return '여행 기간은 90일까지 입력할 수 있습니다.';
+      const members = [];
+      for (const [type, label] of AGE_TYPES) {
+        const value = text(fd, type);
+        const names = /^\d{1,2}$/.test(value)
+          ? Array.from({ length: Number(value) }, (_, i) => label + (i + 1))
+          : value.split(',').map(s => s.trim().slice(0, 30)).filter(Boolean);
+        names.forEach(n => members.push({ id: uid(), name: n, type }));
+      }
+      if (!members.length) return '참여자를 한 명 이상 입력해 주세요.';
+      if (new Set(members.map(m => m.name)).size !== members.length) return '참여자 이름이 겹칩니다.';
+      const created = cleanTrip({
+        id: uid(), name, dest: text(fd, 'dest'), start, end, budget: Number(fd.get('budget')) || 0,
+        members, items: [], expenses: [], quotes: []
+      });
+      trips.push(created);
+      currentId = created.id;
+      tab = 'plan';
+      compareOn = false;
+    }
+  });
+}
+
+/* ---------- 출발 전 비교 ---------- */
+const ageCount = (t, type) => t.members.filter(m => m.type === type).length;
+const ageSummary = t => AGE_TYPES.map(([key, label]) => `${label} ${ageCount(t, key)}명`).join(' · ');
+
+function quoteTotal(t, q) {
+  if (QUOTE_TYPES[q.type].kind === 'stay') {
+    return { total: q.nightly * q.rooms * q.nights + q.extra, missing: [] };
+  }
+  let total = q.extra;
+  const missing = [];
+  for (const [key, label] of AGE_TYPES) {
+    const count = ageCount(t, key);
+    if (!count) continue;
+    if (q.fares[key] === null) missing.push(label);
+    else total += q.fares[key] * count;
+  }
+  return { total, missing };
+}
+
+function quoteForm(t, q, newType) {
+  const type = q?.type || newType;
+  const info = QUOTE_TYPES[type];
+  const stay = info.kind === 'stay';
+  const number = (label, name, value, extra = '') => field(label,
+    `<input type="number" name="${name}" min="0" step="1" inputmode="numeric" value="${value ?? ''}" ${extra}>`);
+  const nights = Math.max(1, dateRange(t.start, t.end).length - 1);
+  openDialog({
+    title: `${info.label} ${q ? '수정' : '추가'}`,
+    body: field(stay ? '숙소 이름' : '항공사·선사 또는 편명', `<input name="name" required maxlength="80" value="${esc(q?.name)}">`)
+      + (stay
+        ? number('1박 요금 (객실 또는 숙소 1개, 원)', 'nightly', q?.nightly, 'required')
+          + `<div class="two">${number('객실·숙소 수', 'rooms', q?.rooms || 1, 'required')}${number('숙박 일수', 'nights', q?.nights || nights, 'required')}</div>`
+          + number('청소비·수수료·세금 합계 (원)', 'extra', q?.extra || '')
+        : AGE_TYPES.map(([key, label]) => number(`${label} 1인 왕복 요금 (원, ${ageCount(t, key)}명)`, key,
+            q?.fares[key], ageCount(t, key) ? 'required' : '')).join('')
+          + number('수하물·터미널 이동 등 추가 비용 합계 (원)', 'extra', q?.extra || ''))
+      + field('메모 (소요 시간, 취소 조건, 우리에게 맞는 점 등)', `<textarea name="memo" rows="3" maxlength="500">${esc(q?.memo)}</textarea>`),
+    save(fd) {
+      const data = {
+        type, name: text(fd, 'name'),
+        fares: Object.fromEntries(AGE_TYPES.map(([key]) => [key, stay || text(fd, key) === '' ? null : toAmount(fd.get(key))])),
+        nightly: toAmount(fd.get('nightly')), rooms: toAmount(fd.get('rooms')) || 1,
+        nights: toAmount(fd.get('nights')) || 1, extra: toAmount(fd.get('extra')),
+        memo: text(fd, 'memo'), picked: q?.picked || false
+      };
+      if (!data.name) return '이름을 입력해 주세요.';
+      const result = quoteTotal(t, data);
+      if (result.missing.length) return `${result.missing.join(', ')} 요금을 입력해 주세요. 무료면 0을 입력하세요.`;
+      if (!(result.total > 0)) return '금액을 입력해 주세요.';
+      if (q) Object.assign(q, data);
+      else t.quotes.push({ id: uid(), ...data });
+    },
+    remove: q && (() => confirmDialog('이 후보를 삭제할까요?', () => {
+      t.quotes = t.quotes.filter(x => x.id !== q.id);
+    }))
+  });
+}
+
+function compareSection(t, kind, title) {
+  const types = Object.keys(QUOTE_TYPES).filter(key => QUOTE_TYPES[key].kind === kind);
+  const best = types.map(type => {
+    const totals = t.quotes.filter(q => q.type === type).map(q => quoteTotal(t, q))
+      .filter(r => !r.missing.length).map(r => r.total);
+    return totals.length ? Math.min(...totals) : null;
+  });
+  let verdict = '양쪽 금액을 하나 이상 입력하면 차이를 계산합니다.';
+  if (best[0] !== null && best[1] !== null) {
+    verdict = best[0] === best[1] ? '최저가가 같습니다.'
+      : `최저가 기준 ${QUOTE_TYPES[types[best[0] < best[1] ? 0 : 1]].label} 쪽이 ${won(Math.abs(best[0] - best[1]))} 저렴합니다.`;
+  }
+  const list = values => `<ul class="pros">${values.map(v => `<li>${v}</li>`).join('')}</ul>`;
+  const columns = types.map((type, i) => {
+    const info = QUOTE_TYPES[type];
+    return `<div class="card"><b>${info.label}</b>
+      <div class="sub">최저 총액</div><div><b>${best[i] === null ? '미입력' : won(best[i])}</b></div>
+      <div class="sub" style="margin-top:8px">장점</div>${list(info.pros)}
+      <div class="sub">단점</div>${list(info.cons)}
+      <button type="button" class="btn small wide" data-act="new-quote" data-id="${type}">+ 후보 추가</button></div>`;
+  }).join('');
+  const lowest = Math.min(...best.filter(v => v !== null));
+  const cards = t.quotes.filter(q => QUOTE_TYPES[q.type].kind === kind).map(q => {
+    const { total, missing } = quoteTotal(t, q);
+    const detail = missing.length ? `<div class="err">${missing.join(', ')} 요금 미입력</div>`
+      : `<div class="sub">1인 평균 ${won(total / t.members.length)}${kind === 'stay' ? ` · ${q.rooms}개 × ${q.nights}박` : ''}</div>`;
+    return `<div class="card"><div class="row"><div class="grow"><span class="sub">${QUOTE_TYPES[q.type].label}</span>
+      ${!missing.length && total === lowest ? '<span class="badge">최저가</span>' : ''}<br><b>${esc(q.name)}</b></div><b>${won(total)}</b></div>
+      ${detail}${q.memo ? `<div style="white-space:pre-wrap;margin-top:6px">${esc(q.memo)}</div>` : ''}
+      <div class="actions" style="margin-bottom:0">
+        <button type="button" class="btn small ${q.picked ? 'primary' : ''}" data-act="pick-quote" data-id="${esc(q.id)}">${q.picked ? '예산에 포함됨' : '예산에 포함'}</button>
+        <button type="button" class="btn small" data-act="edit-quote" data-id="${esc(q.id)}">수정</button></div></div>`;
+  }).join('');
+  return `<h2>${title}</h2><p class="sub">${verdict}</p><div class="two">${columns}</div>${cards}`;
+}
+
+function compareView(t) {
+  const total = t.quotes.filter(q => q.picked).reduce((sum, q) => sum + quoteTotal(t, q).total, 0);
+  const left = t.budget - total;
+  return `<div class="card"><div class="sub">예산에 포함한 교통·숙소</div><div class="big">${won(total)}</div>
+    <div class="sub">${ageSummary(t)} · 1인 평균 ${won(total / t.members.length)}</div>
+    ${t.budget ? `<div class="${left < 0 ? 'err' : 'sub'}">${left < 0 ? '예산 초과 ' : '식비·관광 등에 쓸 수 있는 예산 '}${won(Math.abs(left))}</div>` : ''}</div>`
+    + compareSection(t, 'move', '항공편 · 배편')
+    + compareSection(t, 'stay', '호텔 · 에어비앤비')
+    + '<p class="sub">장단점은 일반적인 내용입니다. 요금은 예약 사이트에서 확인해 직접 입력하세요. 여기에 넣은 금액은 실제 지출과 정산에 반영되지 않습니다.</p>';
+}
+
+/* 기본 화면을 그린 뒤 비교 탭, 공유 버튼, 나이 구분을 덧붙임 */
+function refreshView() {
+  render();
+  const t = trip();
+  const tabs = $('#app .tabs');
+  if (!t || !tabs) return;
+  tabs.insertAdjacentHTML('beforebegin', `<div class="actions" style="align-items:center">
+    <button type="button" class="btn small" data-act="share">${cloudLinks[t.id] ? '초대 링크' : '일행 초대'}</button>
+    <span class="sub" id="cloudStatus">${cloudStatusText()}</span></div>`);
+  tabs.insertAdjacentHTML('beforeend', '<button type="button" data-act="tab" data-id="compare">비교</button>');
+  document.querySelectorAll('#app [data-act="edit-member"]').forEach(button => {
+    const member = t.members.find(m => m.id === button.dataset.id);
+    const label = AGE_TYPES.find(([key]) => key === member?.type)?.[1];
+    if (label) button.insertAdjacentHTML('beforeend', ` <span class="badge">${label}</span>`);
+  });
+  if (!compareOn) return;
+  tabs.querySelectorAll('.on').forEach(button => button.classList.remove('on'));
+  tabs.lastElementChild.classList.add('on');
+  while (tabs.nextSibling) tabs.nextSibling.remove();
+  tabs.insertAdjacentHTML('afterend', compareView(t));
+}
+
+/* ---------- 공동 입력 ---------- */
+let cloudTimer, cloudBusy = false, cloudAgain = false, cloudFailed = false;
+const cloudSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function cloudStatusText() {
+  if (!cloudLinks[currentId]) return '이 기기에만 저장됨';
+  return cloudFailed ? '연결 안 됨 · 변경 내용은 이 기기에 보관 중' : '공유 중 · 자동 동기화';
+}
+
+async function cloudCall(name, body) {
+  const response = await fetch(`${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/rpc/${name}`, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) throw new Error('서버 응답 ' + response.status);
+  return response.json();
+}
+
+/* 마지막으로 맞춘 내용(base)과 비교해 양쪽의 변경을 합침. 같은 칸을 둘 다 고쳤으면 나중에 동기화한 쪽이 남음 */
+function cloudMergeFields(base, local, remote) {
+  const result = {};
+  for (const key of Object.keys(remote)) {
+    result[key] = cloudSame(local[key], base?.[key]) ? remote[key] : local[key];
+  }
+  return result;
+}
+
+function cloudMergeList(base, local, remote) {
+  const find = (list, id) => list.find(x => x.id === id);
+  const ids = list => list.map(x => x.id);
+  const moved = !cloudSame(ids(local).filter(id => find(base, id)), ids(base).filter(id => find(local, id)));
+  const order = new Set(moved ? [...ids(local), ...ids(remote)] : [...ids(remote), ...ids(local)]);
+  return [...order].map(id => {
+    const b = find(base, id), l = find(local, id), r = find(remote, id);
+    if (cloudSame(l, b)) return r;
+    if (cloudSame(r, b)) return l;
+    return l && r ? cloudMergeFields(b, l, r) : l || r;
+  }).filter(Boolean);
+}
+
+function cloudMerge(base, local, remote) {
+  const result = cloudMergeFields(base, local, remote);
+  for (const key of ['members', 'items', 'expenses', 'quotes']) {
+    result[key] = cloudMergeList(base?.[key] || [], local[key], remote[key]);
+  }
+  // 다른 사람이 삭제한 참여자라도 지출에 쓰였으면 되살림
+  const used = new Set(result.expenses.flatMap(e => [e.payerId, ...e.shareIds]));
+  for (const m of [...remote.members, ...local.members]) {
+    if (used.has(m.id) && !result.members.some(x => x.id === m.id)) result.members.push(m);
+  }
+  if (!result.members.length) result.members = remote.members;
+  if (result.end < result.start) Object.assign(result, { start: remote.start, end: remote.end });
+  return cleanTrip(result);
+}
+
+async function cloudSyncTrip(id) {
+  const link = cloudLinks[id];
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const [row] = await cloudCall('get_trip', { p_key: link.key, p_rev: link.rev });
+    const local = trips.find(t => t.id === id);
+    if (!local || cloudLinks[id] !== link) return;
+    if (!row && link.rev) throw new Error('공유된 여행을 찾을 수 없습니다.');
+    if (row?.data && row.rev > link.rev) {
+      if ($('#dlg').open) return; // 입력 중인 내용을 지키기 위해 창을 닫은 뒤 반영
+      Object.assign(local, cloudMerge(link.base, cleanTrip(local), cleanTrip(row.data)));
+      link.base = cleanTrip(row.data);
+      link.rev = row.rev;
+      saveLocal();
+      refreshView();
+    }
+    const snapshot = cleanTrip(local);
+    if (cloudSame(snapshot, link.base)) return;
+    const rev = await cloudCall('save_trip', { p_key: link.key, p_rev: link.rev, p_data: snapshot });
+    if (rev) {
+      link.rev = rev;
+      link.base = snapshot;
+      saveLocal();
+      return;
+    }
+  }
+  throw new Error('동시에 수정 중입니다. 잠시 후 다시 시도합니다.');
+}
+
+function cloudQueue() {
+  if (!cloudReady) return;
+  clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(cloudRun, 300);
+}
+
+async function cloudRun() {
+  clearTimeout(cloudTimer);
+  if (!cloudReady) return;
+  if (cloudBusy) { cloudAgain = true; return; }
+  cloudBusy = true;
+  cloudAgain = false;
+  let failed = false;
+  for (const id of Object.keys(cloudLinks)) {
+    try { if (cloudLinks[id]) await cloudSyncTrip(id); } catch { failed = true; }
+  }
+  cloudFailed = failed;
+  cloudBusy = false;
+  if ($('#cloudStatus')) $('#cloudStatus').textContent = cloudStatusText();
+  if (cloudAgain) cloudQueue();
+  else if (!document.hidden) cloudTimer = setTimeout(cloudRun, 10000);
+}
+
+async function cloudShare(t) {
+  if (!cloudReady) return toast('코드 위쪽에 Supabase 주소와 공개 키를 먼저 입력해 주세요.');
+  if (!location.protocol.startsWith('http')) return toast('웹에 올린 주소로 열어야 초대할 수 있습니다.');
+  if (!cloudLinks[t.id]) {
+    const key = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+    cloudLinks[t.id] = { key, rev: 0, base: null };
+    saveLocal();
+  }
+  const link = cloudLinks[t.id];
+  try {
+    if (!link.rev) await cloudSyncTrip(t.id);
+    cloudFailed = false;
+  } catch (error) {
+    cloudFailed = true;
+    refreshView();
+    return toast('공유하지 못했습니다: ' + error.message);
+  }
+  refreshView();
+  cloudQueue();
+  const url = `${location.origin}${location.pathname}${location.search}#join=${link.key}`;
+  confirmDialog('링크를 받은 사람은 누구나 이 여행을 보고 고칠 수 있습니다. 초대 링크를 복사할까요?',
+    () => { copyText(url, '초대 링크를 복사했습니다.'); }, '링크 복사');
+}
+
+async function cloudJoin() {
+  const key = location.hash.match(/^#join=([0-9a-f]{32})$/)?.[1];
+  if (!key) return;
+  if (!cloudReady) return toast('이 앱에는 공동 입력이 설정되지 않았습니다.');
+  try {
+    let id = Object.keys(cloudLinks).find(x => cloudLinks[x].key === key);
+    if (!id) {
+      const [row] = await cloudCall('get_trip', { p_key: key, p_rev: 0 });
+      if (!row?.data) throw new Error('초대받은 여행을 찾을 수 없습니다.');
+      const remote = cleanTrip(row.data);
+      const existing = trips.find(t => t.id === remote.id);
+      if (existing) Object.assign(existing, cloudMerge(null, cleanTrip(existing), remote));
+      else trips.push(remote);
+      id = remote.id;
+      cloudLinks[id] = { key, rev: row.rev, base: cleanTrip(row.data) };
+    }
+    history.replaceState(null, '', location.pathname + location.search);
+    currentId = id;
+    tab = 'plan';
+    compareOn = false;
+    commit();
+  } catch (error) {
+    toast('참여하지 못했습니다: ' + error.message);
+  }
+}
+
+/* ---------- 항공편·배편 운항정보 조회 ---------- */
+/* 공공데이터 인증키는 여기에 넣지 말고 Supabase의 transport 함수에 보관합니다. */
+const transportFinder = (() => {
+  const AIRPORTS = [
+    ['GMP', '김포', 'NAARKSS'], ['ICN', '인천', 'NAARKSI'], ['PUS', '부산(김해)', 'NAARKPK'], ['CJU', '제주', 'NAARKPC'],
+    ['TAE', '대구', 'NAARKTN'], ['KWJ', '광주', 'NAARKJJ'], ['CJJ', '청주', 'NAARKTU'], ['MWX', '무안', 'NAARKJB'],
+    ['USN', '울산', 'NAARKPU'], ['RSU', '여수', 'NAARKJY'], ['HIN', '사천', 'NAARKPS'], ['KPO', '포항경주', 'NAARKTH'],
+    ['KUV', '군산', 'NAARKJK'], ['WJU', '원주', 'NAARKNW'], ['YNY', '양양', 'NAARKNY']
+  ];
+  const OVERSEAS = [
+    ['FUK', '후쿠오카'], ['KIX', '오사카(간사이)'], ['NRT', '도쿄(나리타)'], ['HND', '도쿄(하네다)'], ['CTS', '삿포로'],
+    ['NGO', '나고야'], ['OKA', '오키나와'], ['KMJ', '구마모토'], ['KOJ', '가고시마'], ['OIT', '오이타'], ['HIJ', '히로시마'],
+    ['MYJ', '마쓰야마'], ['TAK', '다카마쓰'], ['SDJ', '센다이'], ['TPE', '타이베이'], ['KHH', '가오슝'], ['HKG', '홍콩'],
+    ['MFM', '마카오'], ['PVG', '상하이'], ['PEK', '베이징'], ['TAO', '칭다오'], ['DAD', '다낭'], ['CXR', '나트랑'],
+    ['PQC', '푸꾸옥'], ['SGN', '호찌민'], ['HAN', '하노이'], ['BKK', '방콕'], ['CNX', '치앙마이'], ['HKT', '푸껫'],
+    ['SIN', '싱가포르'], ['KUL', '쿠알라룸푸르'], ['BKI', '코타키나발루'], ['CEB', '세부'], ['MNL', '마닐라'], ['DPS', '발리'],
+    ['GUM', '괌'], ['SPN', '사이판'], ['HNL', '호놀룰루'], ['LAX', '로스앤젤레스'], ['SFO', '샌프란시스코'], ['JFK', '뉴욕'],
+    ['CDG', '파리'], ['LHR', '런던'], ['FRA', '프랑크푸르트'], ['SYD', '시드니']
+  ];
+  /* 국적 항공사 편명 코드: 항공사가 새로 생기면 여기에 추가 */
+  const KOREAN_AIRLINES = ['KE', 'OZ', '7C', 'LJ', 'TW', 'BX', 'RS', 'ZE', 'YP', 'RF', 'WE'];
+  /* 부산항만공사 안내(2026년 10월 기준). [선명, 도착지, 운항 요일(0=일 … 6=토), 출항, 소요 분] */
+  const JAPAN_FERRIES = [
+    ['노바 (스타라인)', '대마도 히타카츠', [0, 1, 2, 3, 4, 5, 6], '09:00', 100],
+    ['팬스타 쓰시마 링크', '대마도 히타카츠', [0, 1, 2, 3, 4, 5, 6], '08:40', 70],
+    ['팬스타 쓰시마 링크 (히타카츠 경유)', '대마도 이즈하라', [1, 3], '08:40', 130],
+    ['씨플라워 (대아고속해운)', '대마도 히타카츠', [0, 1, 3, 5], '09:40', 80],
+    ['씨플라워 (대아고속해운)', '대마도 히타카츠', [6], '07:50', 80],
+    ['씨플라워 (대아고속해운)', '대마도 히타카츠', [6], '11:40', 80],
+    ['씨플라워 (대아고속해운)', '대마도 이즈하라', [2, 4], '09:10', 140],
+    ['팬스타 미라클', '오사카', [0, 2, 4], '16:00', 1080],
+    ['뉴카멜리아 (고려훼리)', '후쿠오카', [0, 1, 2, 3, 4, 5, 6], '22:30', 540],
+    ['성희·하마유 (부관훼리)', '시모노세키', [0, 1, 2, 3, 4, 5, 6], '21:00', 660]
+  ];
+  const KINDS = ['flight', 'ferry'];
+  const state = { list: {}, pick: {}, fares: {}, ports: [], seq: { flight: 0, ferry: 0 } };
+  const weekday = date => new Date(date + 'T00:00:00Z').getUTCDay();
+  const digits = value => String(value ?? '').replace(/\D/g, '');
+  const durationText = mins => mins == null ? '확인 필요' : `${Math.floor(mins / 60)}시간${mins % 60 ? ` ${mins % 60}분` : ''}`;
+
+  function stamp(value) {
+    const m = digits(value).match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/);
+    return m && { day: m[1] + m[2] + m[3], time: `${m[4]}:${m[5]}`, at: Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5]) / 60000 };
+  }
+
+  async function request(params) {
+    if (!cloudReady) throw new Error('Supabase 설정을 마쳐야 운항정보를 불러올 수 있습니다.');
+    let response;
+    try {
+      response = await fetch(`${SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/transport?${new URLSearchParams(params)}`);
+    } catch {
+      throw new Error('운항정보 서버에 연결하지 못했습니다. transport 함수 배포를 확인해 주세요.');
+    }
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !Array.isArray(body?.items)) throw new Error(body?.error || `운항정보 서버 오류 (${response.status})`);
+    return body.items;
+  }
+
+  /* 먼 날짜의 시간표가 아직 없으면 일주일 안의 같은 요일 시간표를 참고용으로 조회 */
+  async function searchByDate(params, date) {
+    const search = async day => (await request({ ...params, date: digits(day) }))
+      .filter(x => stamp(x.depPlandTime)?.day === digits(day));
+    const items = await search(date);
+    const now = Date.parse(today() + 'T00:00:00Z');
+    const diff = Math.round((Date.parse(date + 'T00:00:00Z') - now) / 86400000);
+    if (items.length || diff <= 7) return { items, note: '' };
+    const near = new Date(now + (diff % 7 || 7) * 86400000).toISOString().slice(0, 10);
+    return { items: await search(near), note: `${dateLabel(near)} 시간표 참고` };
+  }
+
+  function toOption(item, name, from, to, fare, note) {
+    const dep = stamp(item.depPlandTime), arr = stamp(item.arrPlandTime);
+    return {
+      name, from, to, note, dep: dep.time, arr: arr ? arr.time + (arr.day > dep.day ? ' (다음 날)' : '') : '',
+      mins: arr && arr.at > dep.at ? arr.at - dep.at : null, fare: toAmount(fare) || null
+    };
+  }
+
+  async function findFlights(from, to, date) {
+    const a = AIRPORTS.find(x => x[0] === from), b = AIRPORTS.find(x => x[0] === to);
+    const label = code => [...AIRPORTS, ...OVERSEAS].find(x => x[0] === code)[1];
+    if (from === to) throw new Error('출발지와 도착지를 다르게 선택해 주세요.');
+    let result;
+    if (a && b) {
+      const { items, note } = await searchByDate({ kind: 'flight', from: a[2], to: b[2] }, date);
+      result = items.map(x => toOption(x, `${x.airlineNm || ''} ${x.vihicleId || ''}`.trim(), a[1], b[1], x.economyCharge, note));
+    } else {
+      if ((a || b)?.[0] !== 'ICN') throw new Error('해외 노선은 인천공항 출발·도착편만 조회됩니다. 다른 공항은 창을 닫고 직접 입력해 주세요.');
+      const day = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][weekday(date)];
+      const ymd = digits(date);
+      const items = await request({ kind: a ? 'depart' : 'arrive', airport: a ? to : from });
+      result = items
+        .filter(x => KOREAN_AIRLINES.includes(String(x.flightid).slice(0, 2)) && x[day] === 'Y' &&
+          digits(x.firstdate) <= ymd && ymd <= digits(x.lastdate))
+        .map(x => {
+          const time = digits(x.st).padStart(4, '0').replace(/^(\d{2})(\d{2}).*/, '$1:$2');
+          return {
+            name: `${x.airline} ${x.flightid}`, from: label(from), to: label(to),
+            dep: a ? time : '', arr: a ? '' : time, mins: null, fare: null, note: ''
+          };
+        });
+    }
+    const seen = new Set();
+    return result.filter(x => {
+      const key = x.name + x.dep + x.arr;
+      return !seen.has(key) && seen.add(key);
+    }).sort((x, y) => (x.dep || x.arr).localeCompare(y.dep || y.arr));
+  }
+
+  async function findFerries(port, date) {
+    if (port === 'JAPAN') {
+      return JAPAN_FERRIES.filter(x => x[2].includes(weekday(date))).map(([name, to, , dep, mins]) => {
+        const end = Number(dep.slice(0, 2)) * 60 + Number(dep.slice(3)) + mins;
+        const clock = [Math.floor(end / 60) % 24, end % 60].map(n => String(n).padStart(2, '0')).join(':');
+        return {
+          name, from: '부산항', to, dep, arr: `약 ${clock}${end >= 1440 ? ' (다음 날)' : ''}`, mins, fare: null,
+          note: '2026년 10월 항만 안내 기준, 선사 확인 필요'
+        };
+      }).sort((x, y) => x.dep.localeCompare(y.dep));
+    }
+    const { items, note } = await searchByDate({ kind: 'ferry', port }, date);
+    return items.map(x => toOption(x, x.vihicleNm || '여객선', x.depPlaceNm, x.arrPlaceNm, x.charge, note))
+      .sort((x, y) => x.dep.localeCompare(y.dep));
+  }
+
+  /* 일행의 연령 구분별 인원. 참여자가 없으면 성인 1명으로 계산 */
+  function party() {
+    const members = trip()?.members || [];
+    const counts = AGE_TYPES.map(([key, label]) => [key, label, members.filter(m => m.type === key).length]).filter(x => x[2]);
+    return counts.length ? counts : [['adult', '성인', 1]];
+  }
+
+  function total(kind) {
+    if (!state.pick[kind]) return null;
+    let sum = 0;
+    for (const [key, , count] of party()) {
+      if (state.fares[kind][key] == null) return null;
+      sum += state.fares[kind][key] * count;
+    }
+    return sum;
+  }
+
+  function showPorts() {
+    const select = $('#tfPort'), word = $('#tfPortWord').value.trim(), current = select.value;
+    const ports = state.ports.filter(p => p.nodeId === current || String(p.nodeNm).includes(word));
+    select.innerHTML = '<option value="">출발지 선택</option><option value="JAPAN">부산항 국제여객터미널 (일본행)</option>' +
+      ports.map(p => `<option value="${esc(p.nodeId)}">${esc(p.nodeNm)}</option>`).join('');
+    select.value = current;
+  }
+
+  async function loadPorts() {
+    try {
+      if (!state.ports.length) {
+        state.ports = (await request({ kind: 'ports' })).sort((a, b) => String(a.nodeNm).localeCompare(String(b.nodeNm), 'ko'));
+      }
+      showPorts();
+    } catch (error) {
+      $('#tfPortMsg').textContent = '국내 항구 목록: ' + error.message;
+    }
+  }
+
+  function showOptions(kind) {
+    const place = kind === 'ferry' ? $('#tfFerryTo').value : '';
+    const rows = state.list[kind].map((x, i) => [x, i]).filter(([x]) => !place || x.to === place);
+    $(`#tf-${kind}`).innerHTML = rows.map(([x, i]) => `<label>
+      <input type="radio" name="tf-${kind}" value="${i}"${state.pick[kind] === x ? ' checked' : ''}>
+      <span class="grow"><b>${esc(x.name)}</b><br><span class="sub">${esc(x.from)} ${esc(x.dep)} → ${esc(x.to)} ${esc(x.arr)}${x.fare ? ' · ' + won(x.fare) : ''}${x.note ? '<br>' + esc(x.note) : ''}</span></span>
+    </label>`).join('') || '<p class="sub">이 날짜에 조회된 운항편이 없습니다.</p>';
+  }
+
+  function reset(kind, message) {
+    state.seq[kind]++;
+    state.list[kind] = [];
+    state.pick[kind] = null;
+    state.fares[kind] = {};
+    $(`#tf-${kind}`).innerHTML = `<p class="sub">${esc(message)}</p>`;
+    if (kind === 'ferry') $('#tfFerryTo').innerHTML = '<option value="">전체</option>';
+    showVersus();
+  }
+
+  async function run(kind) {
+    const date = $('#tfDate').value, port = $('#tfPort').value;
+    if (kind === 'ferry' && !port) return reset(kind, '출발지를 선택하면 배편이 나옵니다.');
+    if (!isDate(date)) return reset(kind, '출발일을 입력해 주세요.');
+    reset(kind, '불러오는 중…');
+    const seq = state.seq[kind];
+    try {
+      const list = await (kind === 'flight' ? findFlights($('#tfFrom').value, $('#tfTo').value, date) : findFerries(port, date));
+      if (seq !== state.seq[kind]) return;
+      state.list[kind] = list;
+      if (kind === 'ferry') {
+        $('#tfFerryTo').innerHTML = '<option value="">전체</option>' +
+          [...new Set(list.map(x => x.to))].map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+      }
+      showOptions(kind);
+    } catch (error) {
+      if (seq === state.seq[kind]) $(`#tf-${kind}`).innerHTML = `<p class="err">${esc(error.message)}</p>`;
+    }
+  }
+
+  function showTotals() {
+    const [flight, ferry] = KINDS.map(kind => {
+      const sum = total(kind);
+      $(`#tfTotal-${kind}`).textContent = !state.pick[kind] ? '-' : sum == null ? '요금 입력 필요' : won(sum);
+      return sum;
+    });
+    $('#tfDiff').textContent = flight == null || ferry == null ? '' :
+      flight === ferry ? '총 요금이 같습니다.' : `${flight < ferry ? '항공편' : '배편'}이 ${won(Math.abs(flight - ferry))} 저렴합니다.`;
+  }
+
+  function showVersus() {
+    const box = $('#tfVersus');
+    box.hidden = !state.pick.flight && !state.pick.ferry;
+    if (box.hidden) return;
+    const row = (label, cell) =>
+      `<tr><th>${label}</th>${KINDS.map(k => `<td>${state.pick[k] ? cell(state.pick[k], k) : '-'}</td>`).join('')}</tr>`;
+    const fareRows = party().map(([key, label, count]) => row(`${label} 1인<br>(${count}명)`, (x, k) =>
+      `<input type="number" min="0" inputmode="numeric" aria-label="${k === 'flight' ? '항공편' : '배편'} ${label} 요금" data-fare="${k}:${key}" value="${state.fares[k][key] ?? ''}" placeholder="원">`)).join('');
+    box.innerHTML = `<h2>선택한 운항편 비교</h2><table class="versus">
+      <tr><th></th><th>항공편</th><th>배편</th></tr>
+      ${row('운항편', x => esc(x.name))}
+      ${row('구간', x => `${esc(x.from)} → ${esc(x.to)}`)}
+      ${row('출발', x => esc(x.dep || '확인 필요'))}
+      ${row('도착', x => esc(x.arr || '확인 필요'))}
+      ${row('소요 시간', x => durationText(x.mins))}
+      ${fareRows}
+      <tr><th>편도 총액</th><td id="tfTotal-flight"></td><td id="tfTotal-ferry"></td></tr></table>
+      <p id="tfDiff"></p>
+      <p class="sub">조회된 요금은 실제 판매가와 다를 수 있습니다. 무료인 인원은 0을 입력하세요.</p>`;
+    showTotals();
+  }
+
+  function open() {
+    const t = trip();
+    if (!t) return;
+    const options = list => list.map(([code, name]) => `<option value="${code}">${name}</option>`).join('');
+    const places = `<optgroup label="국내">${options(AIRPORTS)}</optgroup><optgroup label="해외">${options(OVERSEAS)}</optgroup>`;
+    state.pick = {};
+    $('#finder').innerHTML = `<h2>항공편·배편 조회</h2>
+      <label class="field"><span>출발일</span><input id="tfDate" type="date" value="${t.start > today() ? t.start : today()}"></label>
+      <h2>항공편 <span class="badge">국적 항공사</span></h2>
+      <div class="two"><label class="field"><span>출발지</span><select id="tfFrom">${places}</select></label>
+      <label class="field"><span>도착지</span><select id="tfTo">${places}</select></label></div>
+      <button type="button" class="btn wide" data-find="flight">항공편 조회</button>
+      <div id="tf-flight" class="pick"></div>
+      <h2>배편</h2>
+      <label class="field"><span>항구 이름 검색</span><input id="tfPortWord" type="search" placeholder="예: 목포, 제주, 울릉"></label>
+      <div class="two"><label class="field"><span>출발지</span><select id="tfPort"></select></label>
+      <label class="field"><span>도착지</span><select id="tfFerryTo"></select></label></div>
+      <p id="tfPortMsg" class="sub"></p>
+      <div id="tf-ferry" class="pick"></div>
+      <div id="tfVersus" hidden></div>
+      <p id="tfMsg" class="err" role="alert"></p>
+      <div class="actions"><button type="button" class="btn primary" data-find="save">비교 목록에 추가</button>
+      <button type="button" class="btn" data-find="close">닫기</button></div>`;
+    $('#tfTo').value = 'CJU';
+    reset('flight', '출발지와 도착지를 고른 뒤 조회해 주세요.');
+    reset('ferry', '출발지를 선택하면 배편이 나옵니다.');
+    showPorts();
+    $('#finder').showModal();
+    loadPorts();
+  }
+
+  function save() {
+    const t = trip(), kinds = KINDS.filter(k => state.pick[k]);
+    if (!t || !kinds.length) { $('#tfMsg').textContent = '항공편이나 배편을 먼저 선택해 주세요.'; return; }
+    if (kinds.some(k => total(k) == null)) { $('#tfMsg').textContent = '선택한 편의 요금을 모두 입력해 주세요.'; return; }
+    const date = $('#tfDate').value;
+    for (const kind of kinds) {
+      const x = state.pick[kind], fares = state.fares[kind];
+      t.quotes.push({
+        id: uid(), type: kind, name: `${x.name} (${x.from}→${x.to})`,
+        fares: { adult: fares.adult ?? null, child: fares.child ?? null, infant: fares.infant ?? null },
+        nightly: 0, rooms: 1, nights: 1, extra: 0, picked: false,
+        memo: [`편도 ${dateLabel(date)}`, x.dep && `${x.dep} 출발`, x.arr && `${x.arr} 도착`, x.mins && durationText(x.mins), x.note]
+          .filter(Boolean).join(' · ')
+      });
+    }
+    $('#finder').close();
+    commit();
+    toast('비교 목록에 추가했습니다.');
+  }
+
+  /* 인천 외 국내 공항의 국제선: 한국공항공사 운항 스케줄 API. airlines: 국적 항공사 코드 */
+  const kacIntl = {
+    airports: ['GMP', 'PUS', 'CJU', 'TAE', 'KWJ', 'CJJ', 'MWX', 'USN', 'RSU', 'HIN', 'KPO', 'KUV', 'WJU', 'YNY'],
+    airlines: ['KE', 'OZ', '7C', 'LJ', 'TW', 'BX', 'RS', 'ZE', 'YP', 'RF', 'WE'],
+    seq: 0
+  };
+
+  async function runKacIntl(from, to) {
+    const date = $('#tfDate').value;
+    if (!isDate(date)) { reset('flight', '출발일을 입력해 주세요.'); return; }
+    reset('flight', '불러오는 중…');
+    const seq = ++kacIntl.seq;
+    const fromName = $('#tfFrom').selectedOptions[0].textContent.trim();
+    const toName = $('#tfTo').selectedOptions[0].textContent.trim();
+    const isCurrent = () => seq === kacIntl.seq && $('#tfDate').value === date &&
+      $('#tfFrom').value === from && $('#tfTo').value === to;
+    try {
+      if (!cloudReady) throw new Error('Supabase 설정을 마쳐야 운항정보를 불러올 수 있습니다.');
+      const query = new URLSearchParams({ kind: 'intl', from, to });
+      const response = await fetch(`${SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/transport?${query}`)
+        .catch(() => { throw new Error('운항정보 서버에 연결하지 못했습니다. transport 함수 배포를 확인해 주세요.'); });
+      const body = await response.json().catch(() => null);
+      if (response.status === 400) throw new Error('transport 함수를 새 코드로 다시 배포해 주세요.');
+      if (!response.ok || !Array.isArray(body?.items)) throw new Error(body?.error || `운항정보 서버 오류 (${response.status})`);
+      if (!isCurrent()) return;
+
+      /* 같은 스케줄의 변경 이력은 마지막 것만 남기고, 삭제된 스케줄은 제외 */
+      const latest = new Map();
+      for (const x of body.items) {
+        const old = latest.get(String(x.fid));
+        if (!old || String(x.fgentime) >= String(old.fgentime)) latest.set(String(x.fid), x);
+      }
+      const ymd = date.replaceAll('-', '');
+      const day = ['ynsun', 'ynmon', 'yntue', 'ynwed', 'ynthu', 'ynfri', 'ynsat'][new Date(date + 'T00:00:00Z').getUTCDay()];
+      const departing = kacIntl.airports.includes(from);
+      const seen = new Set();
+      state.list.flight = [...latest.values()]
+        .filter(x => x.fgenType !== 'D' && x.depcitycode === from && x.arrvcitycode === to && x[day] === 'Y' &&
+          String(x.firstdate) <= ymd && ymd <= String(x.lastdate) &&
+          kacIntl.airlines.includes(String(x.airlinecode || x.flightid).slice(0, 2)))
+        .map(x => ({ id: String(x.flightid), airline: x.airline || '', time: String(x.st ?? '').padStart(4, '0').replace(/^(\d{2})(\d{2})$/, '$1:$2') }))
+        .filter(x => !seen.has(x.id + x.time) && seen.add(x.id + x.time))
+        .sort((a, b) => a.time.localeCompare(b.time))
+        .map(x => ({
+          name: `${x.airline} ${x.id}`.trim(), from: fromName, to: toName,
+          dep: departing ? x.time : '', arr: '', mins: null, fare: null,
+          note: departing ? '' : `안내 시각 ${x.time} (현지 출발인지 한국 도착인지 확인 필요)`
+        }));
+      showOptions('flight');
+    } catch (error) {
+      if (isCurrent()) reset('flight', error.message);
+    }
+  }
+
+  function runFlight() {
+    const from = $('#tfFrom').value, to = $('#tfTo').value;
+    const isKac = code => kacIntl.airports.includes(code);
+    const isOverseas = code => !isKac(code) && code !== 'ICN';
+    if ((isKac(from) && isOverseas(to)) || (isOverseas(from) && isKac(to))) runKacIntl(from, to);
+    else run('flight');
+  }
+
+  $('#finder').addEventListener('click', event => {
+    const action = event.target.closest('[data-find]')?.dataset.find;
+    if (action === 'flight') runFlight();
+    if (action === 'save') save();
+    if (action === 'close') $('#finder').close();
+  });
+  $('#finder').addEventListener('input', event => {
+    if (event.target.id === 'tfPortWord') showPorts();
+    if (event.target.dataset.fare) {
+      const [kind, key] = event.target.dataset.fare.split(':');
+      state.fares[kind][key] = event.target.value === '' ? null : toAmount(event.target.value);
+      showTotals();
+    }
+  });
+  $('#finder').addEventListener('change', event => {
+    const { id, name, value } = event.target;
+    if (['tfDate', 'tfFrom', 'tfTo'].includes(id)) reset('flight', '항공편 조회를 눌러 주세요.');
+    if (id === 'tfDate' || id === 'tfPort') run('ferry');
+    if (id === 'tfFerryTo') {
+      if (value && state.pick.ferry && state.pick.ferry.to !== value) {
+        state.pick.ferry = null;
+        showVersus();
+      }
+      showOptions('ferry');
+    }
+    if (name === 'tf-flight' || name === 'tf-ferry') {
+      const kind = name.slice(3);
+      state.pick[kind] = state.list[kind][value];
+      state.fares[kind] = { adult: state.pick[kind].fare };
+      $('#tfMsg').textContent = '';
+      showVersus();
+    }
+  });
+
+  /* 비교 화면이 그려질 때마다 조회 버튼을 붙임 */
+  new MutationObserver(() => {
+    const first = $('#app [data-act="new-quote"]');
+    if (!first || $('#app [data-act="find-move"]')) return;
+    (first.closest('.actions, .row, .card') || first).insertAdjacentHTML('beforebegin',
+      '<div class="actions"><button type="button" class="btn primary wide" data-act="find-move">항공편·배편 운항정보 조회</button></div>');
+  }).observe($('#app'), { childList: true, subtree: true });
+
+  return { open };
+})();
+
+/* ---------- 동작 ---------- */
+function moveItem(t, id, step) {
+  const item = t.items.find(i => i.id === id);
+  const sameDay = t.items.filter(i => i.date === item.date);
+  const other = sameDay[sameDay.indexOf(item) + step];
+  if (!other) return;
+  const a = t.items.indexOf(item), b = t.items.indexOf(other);
+  [t.items[a], t.items[b]] = [t.items[b], t.items[a]];
+  commit();
+}
+
+function sortItems(t, date) {
+  const sorted = t.items.filter(i => i.date === date)
+    .sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99'));
+  t.items = [...t.items.filter(i => i.date !== date), ...sorted];
+  commit();
+}
+
+function exportTrip(t) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, trips: [t] }, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = t.name.replace(/[\\/:*?"<>|]/g, '_') + '.json';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function copyText(content, message) {
+  try {
+    await navigator.clipboard.writeText(content);
+    toast(message);
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = content;
+    ($('#dlg').open ? $('#dlg') : document.body).append(area);
+    area.select();
+    const copied = document.execCommand('copy');
+    area.remove();
+    toast(copied ? message : '복사하지 못했습니다.');
+  }
+}
+
+function copySettlement(t) {
+  const lines = getTransfers(getBalances(t))
+    .map(x => `${memberName(t, x.from)} → ${memberName(t, x.to)}: ${won(x.amount)}`);
+  return copyText([`[${t.name}] 정산`, ...lines].join('\n'), '정산 결과를 복사했습니다.');
+}
+
+$('#app').addEventListener('click', event => {
+  const button = event.target.closest('[data-act]');
+  if (!button) return;
+  const id = button.dataset.id;
+  const t = trip();
+  const actions = {
+    home() { currentId = null; compareOn = false; refreshView(); },
+    open() { currentId = id; tab = 'plan'; compareOn = false; refreshView(); scrollTo(0, 0); },
+    tab() { compareOn = id === 'compare'; if (!compareOn) tab = id; refreshView(); },
+    'find-move': () => transportFinder.open(),
+    'new-quote': () => quoteForm(t, null, id),
+    'edit-quote': () => quoteForm(t, t.quotes.find(q => q.id === id)),
+    'pick-quote'() { const q = t.quotes.find(x => x.id === id); q.picked = !q.picked; commit(); },
+    'new-trip': () => newTripForm(),
+    'edit-trip': () => tripForm(t),
+    'new-item': () => itemForm(t, null, id),
+    'edit-item': () => itemForm(t, t.items.find(i => i.id === id)),
+    'sort-items': () => sortItems(t, id),
+    up: () => moveItem(t, id, -1),
+    down: () => moveItem(t, id, 1),
+    'new-expense': () => expenseForm(t),
+    'edit-expense': () => expenseForm(t, t.expenses.find(e => e.id === id)),
+    'new-member': () => memberForm(t),
+    'edit-member': () => memberForm(t, t.members.find(m => m.id === id)),
+    copy: () => copySettlement(t),
+    export: () => exportTrip(t),
+    import: () => $('#file').click()
+  };
+  actions[button.dataset.act]?.();
+});
+
+$('#dlg').addEventListener('click', event => {
+  const action = event.target.closest('[data-dlg]')?.dataset.dlg;
+  if (action === 'close') $('#dlg').close();
+  if (action === 'save') saveDialog();
+  if (action === 'remove') dialogConfig.remove();
+});
+$('#dlg').addEventListener('submit', event => event.preventDefault());
+$('#dlg').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing && event.target.matches('input:not([type=checkbox])')) {
+    event.preventDefault();
+    saveDialog();
+  }
+});
+
+$('#file').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data?.trips) || !data.trips.length) throw new Error('여행 데이터가 없습니다.');
+    const incoming = data.trips.map(cleanTrip);
+    const apply = () => {
+      const ids = new Set(incoming.map(t => t.id));
+      trips = [...trips.filter(t => !ids.has(t.id)), ...incoming];
+    };
+    if (incoming.some(t => trips.some(x => x.id === t.id))) {
+      confirmDialog('같은 여행이 있습니다. 불러온 파일의 내용으로 바꿀까요?', apply, '바꾸기');
+    } else {
+      apply();
+      commit();
+      toast('여행을 불러왔습니다.');
+    }
+  } catch (error) {
+    toast('불러오지 못했습니다: ' + error.message);
+  }
+});
+
+/* 1인 입력: 일행 초대와 공동 동기화를 끄고 이 기기에만 저장 */
+try { cloudQueue = async () => {}; } catch { /* 이미 꺼져 있음 */ }
+try { cloudRun = async () => {}; } catch { /* 이미 꺼져 있음 */ }
+
+refreshView();
+</script>
+</body>
+</html>
