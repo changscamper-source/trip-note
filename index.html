@@ -84,6 +84,13 @@ body:not(:has(#app .tabs)) #app button.card::before{content:'✈️';float:left;
 .modes button{flex:1;white-space:nowrap;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 6px}
 .modes .on{background:var(--main);border-color:var(--main);color:#fff;font-weight:700}
 .route-map{height:320px}
+.day-map{height:300px;isolation:isolate}
+.day-chips{display:flex;gap:6px;overflow-x:auto;padding:8px 0 2px}
+.day-chips button{flex:none;display:flex;align-items:center;gap:6px;white-space:nowrap;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:6px 12px;font-size:14px}
+.day-chips .on{border-color:var(--main);background:var(--soft);font-weight:700}
+.day-chips i{width:10px;height:10px;border-radius:50%;background:var(--day)}
+.leaflet-container .day-pin{display:flex;border:2px solid #fff;border-radius:14px;overflow:hidden;box-shadow:0 1px 5px #0006}
+.day-pin b{flex:1;display:flex;align-items:center;justify-content:center;background:var(--day);color:#fff;font-size:13px}
 .pin{display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--bad);color:#fff;border:2px solid #fff;font-weight:700;box-shadow:0 1px 5px #0006}
 .route-stop{display:flex;align-items:center;gap:10px;margin:8px 0}
 .names{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
@@ -2630,35 +2637,71 @@ const planTools = (() => {
   }
 
   let nextSearch = 0;
-  async function searchPlace(query) {
+  /* near를 주면 그 주변을 먼저 찾음(다른 지역도 결과에 포함) */
+  async function searchPlace(query, near) {
     /* 무료 검색 서버 규칙: 1초에 한 번만 요청 */
     const at = Math.max(Date.now(), nextSearch);
     nextSearch = at + 1100;
     await sleep(at - Date.now());
     const q = encodeURIComponent(query);
-    const first = await getJson(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=ko&q=${q}`).catch(() => null);
+    const first = await getJson(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=ko&q=${q}${
+      near ? `&viewbox=${near.lng - .7},${near.lat - .7},${near.lng + .7},${near.lat + .7}` : ''}`).catch(() => null);
     if (Array.isArray(first) && first.length) {
-      return first.map(x => ({ lat: Number(x.lat), lng: Number(x.lon), label: x.display_name }));
+      return first.map(x => ({ lat: Number(x.lat), lng: Number(x.lon), label: x.display_name, area: areaSize(x) }));
     }
-    const second = await getJson(`https://photon.komoot.io/api/?limit=6&q=${q}`).catch(() => null);
+    const second = await getJson(`https://photon.komoot.io/api/?limit=6&q=${q}${near ? `&lat=${near.lat}&lon=${near.lng}` : ''}`).catch(() => null);
     return (second?.features || []).map(f => ({
       lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0],
       label: [f.properties.name, f.properties.city, f.properties.country].filter(Boolean).join(', ')
-    }));
+      /* 이 검색은 비슷한 글자만 있어도 찾아 주므로, 기준 위치가 있으면 그 근처만 받음 */
+    })).filter(x => !near || distance(x, near) < Math.max(300000, near.area || 0));
   }
+
+  /* 도시·나라 같은 지역이면 그 크기(중심에서 끝까지 m), 가게·역·건물이면 0 */
+  function areaSize(x) {
+    if (!['place', 'boundary'].includes(x.category) || !x.boundingbox) return 0;
+    const [south, north, west, east] = x.boundingbox.map(Number);
+    return Math.max(1, distance({ lat: south, lng: west }, { lat: north, lng: east }) / 2);
+  }
+
+  /* 여행 목적지의 위치. 같은 이름의 장소가 여러 지역에 있을 때 기준으로 씀 */
+  const destSpots = new Map();
+  const DEST_NAMES = { 대마도: '쓰시마시', 쓰시마: '쓰시마시' }; // 검색하면 다른 곳이 나오는 이름
+  function destSpot(dest) {
+    if (!dest) return null;
+    if (!destSpots.has(dest)) {
+      destSpots.set(dest, (async () => {
+        /* '부산/경주', '제주 서귀포'처럼 적으면 앞의 지명부터 차례로 찾음. 가게나 건물 이름은 목적지로 보지 않음 */
+        const words = [...new Set([dest, ...dest.split(/[\s,/·&~+-]+/)])].filter(Boolean).slice(0, 4);
+        for (const word of words) {
+          const hit = (await searchPlace(DEST_NAMES[word] || word)).find(x => x.area);
+          if (hit) return hit;
+        }
+        return null;
+      })());
+    }
+    return destSpots.get(dest);
+  }
+
+  /* 이름만으로는 어디인지 알 수 없어 검색하지 않는 장소 */
+  const VAGUE = /^(숙소|호텔|리조트|펜션|민박|게스트하우스|에어비앤비|집|우리집|공항|항구|역|식당|맛집|카페|시내|아침|점심|저녁|조식|중식|석식|자유\s?시간|휴식)(\s*(체크인|체크아웃|도착|출발|복귀|식사|휴식))*$/;
 
   async function locate(t, item) {
     const name = nameOf(item);
-    const saved = places[name];
+    const dest = String(t.dest || '').trim();
+    /* 목적지를 고려하지 않고 찾아 둔 예전 위치는 쓰지 않음 */
+    const saved = places[name]?.manual || places[name]?.dest === dest ? places[name] : null;
     if (saved?.manual) return saved;
     const own = coordsOf(item);
     if (own) return own;
+    if (VAGUE.test(name)) return null;
     if (saved) return saved;
-    const found = await searchPlace(name);
+    const near = await destSpot(dest) || t.items.map(i => coordsOf(i)).find(Boolean);
+    const found = await searchPlace(name, near);
     if (!found.length) return null;
-    const near = t.items.map(i => coordsOf(i) || places[nameOf(i)]).find(Boolean);
-    const best = near ? found.reduce((a, b) => distance(b, near) < distance(a, near) ? b : a) : found[0];
-    savePlace(name, best);
+    /* 목적지 주변을 우선해 정렬된 결과이므로 첫 번째를 씀. 가장 가까운 것을 고르면 이름만 같은 정류장이 잡힘 */
+    const best = found[0];
+    savePlace(name, { lat: best.lat, lng: best.lng, label: best.label, dest });
     return best;
   }
 
@@ -2942,6 +2985,146 @@ const planTools = (() => {
       : '검색 결과가 없습니다. 영어나 현지어 이름으로 찾아보세요.';
   });
 
+  /* ----- 일정 탭 맨 위: 일자별 장소 지도 ----- */
+  /* 화면을 다시 그려도 지도가 새로 뜨지 않도록 카드를 하나만 만들어 계속 옮겨 씀 */
+  const DAY_COLORS = ['#d6336c', '#1971c2', '#2f8f46', '#c2410c', '#7048c6', '#0b7285', '#a16207', '#495057'];
+  const dayCard = document.createElement('section');
+  dayCard.className = 'card';
+  dayCard.innerHTML = `<div class="row"><b>📍 일자별 지도</b><button type="button" class="btn small" data-day-fix>위치 고치기</button></div>
+    <div class="day-chips" role="group" aria-label="지도에 표시할 날짜"></div>
+    <div class="gmap day-map"></div>
+    <p class="sub" role="status" style="margin:8px 0 0"></p>`;
+  const dayNote = dayCard.querySelector('[role="status"]');
+  const day = { trip: '', pick: '', sig: '', seq: 0, map: null, layer: null, fit: '' };
+  const dayMissing = new Set(); // 이번에 찾아 봤지만 없던 장소
+  const missKey = (t, item) => `${t.dest}|${nameOf(item)}`;
+
+  /* 날짜별 장소. 번호는 아래 일정의 '이동 동선' 번호와 같음 */
+  function dayGroups(t) {
+    const dates = [...new Set(t.items.filter(nameOf).map(i => i.date))].sort();
+    return dates.map((date, index) => ({
+      date, color: DAY_COLORS[index % DAY_COLORS.length],
+      stops: t.items.filter(i => i.date === date && nameOf(i)).map((item, n) => ({ item, number: n + 1 }))
+    }));
+  }
+  const chipLabel = date => dateLabel(date).replace('월 ', '/').replace('일 ', ' ');
+
+  function syncDayMap() {
+    const t = trip();
+    const tabs = app.querySelector('.tabs');
+    const groups = t && tabs && tab === 'plan' && !compareOn ? dayGroups(t) : [];
+    if (!groups.length) {
+      if (dayCard.isConnected) dayCard.remove();
+      day.seq++;
+      day.sig = '';
+      return;
+    }
+    if (day.trip !== t.id) {
+      const now = today();
+      Object.assign(day, { trip: t.id, pick: groups.some(g => g.date === now) ? now : '', fit: '' });
+    }
+    if (!groups.some(g => g.date === day.pick)) day.pick = '';
+    if (tabs.nextElementSibling !== dayCard) tabs.after(dayCard);
+    const sig = JSON.stringify([t.id, t.dest, day.pick, groups.map(g => [g.date, g.stops.map(s => [nameOf(s.item), s.item.time, s.item.lat, s.item.lng])])]);
+    if (sig === day.sig) return;
+    day.sig = sig;
+    loadDayMap(t, groups);
+  }
+
+  async function loadDayMap(t, groups) {
+    const seq = ++day.seq;
+    const isOld = () => seq !== day.seq;
+    const chips = dayCard.querySelector('.day-chips');
+    const hadFocus = chips.contains(document.activeElement);
+    chips.innerHTML = [{ date: '' }, ...groups].map(g => `<button type="button" data-day-pick="${g.date}" aria-pressed="${g.date === day.pick}"
+      class="${g.date === day.pick ? 'on' : ''}">${g.date ? `<i style="--day:${g.color}"></i>${esc(chipLabel(g.date))}` : '전체'}</button>`).join('');
+    if (hadFocus) chips.querySelector('.on').focus();
+    const shown = groups.filter(g => !day.pick || g.date === day.pick);
+    const stops = shown.flatMap(g => g.stops.map(s => ({ ...s, date: g.date, color: g.color })));
+    dayNote.textContent = '지도를 불러오는 중…';
+    try { await loadLeaflet(); } catch (error) {
+      if (!isOld()) dayNote.textContent = error.message;
+      return;
+    }
+    /* 이미 아는 위치를 먼저 보여 주고, 나머지는 한 곳씩 찾아 더함 */
+    const known = s => {
+      const saved = places[nameOf(s.item)];
+      return saved?.manual || coordsOf(s.item) || (saved && saved.dest === String(t.dest || '').trim() && !VAGUE.test(nameOf(s.item)));
+    };
+    const waiting = [];
+    for (const s of stops) {
+      if (known(s)) s.spot = await locate(t, s.item);
+      else if (!VAGUE.test(nameOf(s.item)) && !dayMissing.has(missKey(t, s.item))) waiting.push(s);
+    }
+    if (isOld()) return;
+    drawDayMap(stops);
+    for (const [index, s] of waiting.entries()) {
+      dayNote.textContent = `장소 위치를 찾는 중… (${index + 1}/${waiting.length})`;
+      if (!dayMissing.has(missKey(t, s.item))) s.spot = await locate(t, s.item);
+      if (!s.spot) dayMissing.add(missKey(t, s.item));
+      if (isOld()) return;
+      if (s.spot) drawDayMap(stops);
+    }
+    const missing = [...new Set(stops.filter(s => !s.spot).map(s => nameOf(s.item)))];
+    dayNote.textContent = [
+      stops.some(s => s.spot) ? '번호는 방문 순서이고, 점선은 순서를 이은 직선입니다.' : '',
+      missing.length ? `위치 미정: ${missing.join(', ')}. '위치 고치기'에서 정해 주세요.` : ''
+    ].filter(Boolean).join(' ');
+  }
+
+  function drawDayMap(stops) {
+    const L = window.L;
+    const found = stops.filter(s => s.spot);
+    if (!day.map) {
+      /* 휴대폰에서는 한 손가락이 화면 스크롤, 두 손가락이 지도 이동이 되게 함 */
+      day.map = L.map(dayCard.querySelector('.day-map'), { dragging: !L.Browser.mobile, scrollWheelZoom: false }).setView([36.3, 127.8], 6);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin',
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+      }).addTo(day.map);
+      day.layer = L.layerGroup().addTo(day.map);
+    }
+    day.map.invalidateSize();
+    day.layer.clearLayers();
+    if (!found.length) return;
+    /* 같은 자리의 장소는 핀 하나에 번호를 나란히 표시 */
+    const pins = new Map();
+    const lines = new Map();
+    for (const s of found) {
+      const key = `${s.spot.lat.toFixed(4)},${s.spot.lng.toFixed(4)}`;
+      pins.set(key, [...(pins.get(key) || []), s]);
+      lines.set(s.date, [...(lines.get(s.date) || []), s]);
+    }
+    for (const list of lines.values()) {
+      if (list.length > 1) L.polyline(list.map(s => [s.spot.lat, s.spot.lng]), { color: list[0].color, weight: 3, opacity: .8, dashArray: '4 7' }).addTo(day.layer);
+    }
+    for (const list of pins.values()) {
+      const cells = list.slice(0, 4).map(s => `<b style="--day:${s.color}">${s.number}</b>`).join('') +
+        (list.length > 4 ? `<b style="--day:#1b2a31">+${list.length - 4}</b>` : '');
+      const width = 28 + 22 * (Math.min(list.length, 5) - 1);
+      L.marker([list[0].spot.lat, list[0].spot.lng], {
+        title: nameOf(list[0].item), icon: L.divIcon({ className: 'day-pin', html: cells, iconSize: [width, 28] })
+      }).bindPopup(list.map(s => `<div>${esc(chipLabel(s.date))} · ${s.number}번${s.item.time ? ` · ${esc(s.item.time)}` : ''}<br><b>${esc(nameOf(s.item))}</b></div>`).join(''))
+        .addTo(day.layer);
+    }
+    const fit = JSON.stringify([day.trip, day.pick, [...pins.keys()]]);
+    if (fit === day.fit) return;
+    day.fit = fit;
+    day.map.fitBounds(found.map(s => [s.spot.lat, s.spot.lng]), { padding: [32, 32], maxZoom: 15, animate: false });
+  }
+
+  dayCard.addEventListener('click', event => {
+    const chip = event.target.closest('[data-day-pick]');
+    if (chip) {
+      day.pick = chip.dataset.dayPick;
+      syncDayMap();
+    }
+    if (event.target.closest('[data-day-fix]')) openRoute(day.pick, 'walk');
+  });
+  const retryDayMap = () => { day.sig = ''; syncDayMap(); };
+  routeDlg.addEventListener('close', retryDayMap);
+  window.addEventListener('online', () => { dayMissing.clear(); destSpots.clear(); retryDayMap(); });
+
   /* 버튼이 속한 날짜를 일정 ID나 날짜 속성으로 찾음 */
   function dateOfNode(node, t) {
     const known = new Map();
@@ -3102,6 +3285,7 @@ const planTools = (() => {
     enhanceForm(app);
     applyNames();
     addModes();
+    syncDayMap();
   };
   new MutationObserver(update).observe(app, { childList: true, subtree: true });
   update();
